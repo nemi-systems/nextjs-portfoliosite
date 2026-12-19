@@ -93,40 +93,6 @@ function isControlFlowException(e) {
   return msg.includes('Using exceptions for control flow');
 }
 
-function resizeCanvasToDisplay() {
-  const canvas = document.getElementById('wasm-canvas');
-  if (!canvas) return;
-
-  const displayWidth = window.innerWidth;
-  const displayHeight = window.innerHeight;
-
-  // Set the CSS size to fill the viewport
-  canvas.style.width = displayWidth + 'px';
-  canvas.style.height = displayHeight + 'px';
-
-  // Set canvas resolution to match viewport (with device pixel ratio consideration)
-  const devicePixelRatio = window.devicePixelRatio || 1;
-  const renderWidth = Math.floor(displayWidth * devicePixelRatio);
-  const renderHeight = Math.floor(displayHeight * devicePixelRatio);
-
-  canvas.width = renderWidth;
-  canvas.height = renderHeight;
-
-  console.log(`Canvas: CSS ${displayWidth}x${displayHeight}, Render ${renderWidth}x${renderHeight}, DPR ${devicePixelRatio}`);
-}
-
-function setupCanvas() {
-  // Initial resize
-  resizeCanvasToDisplay();
-  // Listen for window resize events
-  window.addEventListener('resize', resizeCanvasToDisplay);
-
-  // Also listen for orientation change on mobile
-  window.addEventListener('orientationchange', () => {
-    setTimeout(resizeCanvasToDisplay, 100);
-  });
-}
-
 // Help overlay management
 let helpVisible = false; // Start with help hidden
 let helpFlashVisible = true; // Start with flash message visible
@@ -392,8 +358,6 @@ function updateLoadingText(text) {
 
 function hideLoadingScreen() {
   const loadingScreen = document.getElementById('loading-screen');
-  resizeCanvasToDisplay();
-  window.dispatchEvent(new Event('resize'));
   if (loadingScreen) {
     loadingScreen.style.transition = 'opacity 0.5s ease-out';
     loadingScreen.style.opacity = '0';
@@ -407,8 +371,7 @@ function hideLoadingScreen() {
 window.hideLoadingScreen = hideLoadingScreen;
 
 async function main() {
-  // Set up canvas sizing before initializing WASM
-  setupCanvas();
+  // CSS sizes the viewport; winit and wgpu own the canvas backing buffer.
   setupHelpOverlay();
   
   // Decide the graphics backend before Rust creates the wgpu Instance.

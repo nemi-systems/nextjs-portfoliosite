@@ -2,7 +2,13 @@
 
 A real-time black hole visualization built with Rust and wgpu. In browsers, it prefers WebGPU on modern hardware and falls back to WebGL 2 when WebGPU is unavailable.
 
-![Demo](assets/demo.jpg)
+![Orange plasma arcs above and below a black hole against the lensed Milky Way](assets/accretion-disk.webp)
+
+**One disk, multiple images.** Light from the far side bends around the black hole, so you can see the disk above and below its shadow. Press **I** to turn the disk on and set spin to **0** for this view.
+
+![The asymmetric shadow of a rapidly spinning Kerr black hole surrounded by distorted starlight](assets/kerr-shadow.webp)
+
+**Kerr shadow.** The default view starts at spin **+1** with the disk off. Look for the flattened right edge of the shadow. Reverse the spin to move it to the other side.
 
 ## Features
 
@@ -103,7 +109,7 @@ black-hole-laboratory/
 │   ├── index.html      # UI and debug controls
 │   ├── bootstrap.js    # WASM initialization
 │   └── package.json    # Build configuration
-├── Dockerfile          # AWS Amplify build environment
+├── Dockerfile          # Container build environment
 └── amplify.yml         # Deployment configuration
 ```
 
@@ -130,19 +136,6 @@ The project builds to static files compatible with any hosting service:
 cd www && npm run build
 # Upload www/dist/ contents to your hosting provider
 ```
-
-### AWS Amplify
-Configured for automated deployment with custom Docker build image:
-
-1. Build and push custom image:
-```bash
-docker build -t your-username/black-hole-sim:latest .
-docker push your-username/black-hole-sim:latest
-```
-
-2. Connect repository to AWS Amplify
-3. Set custom build image in advanced settings
-4. Amplify uses `amplify.yml` for automated builds
 
 ## Technical Details
 
@@ -207,7 +200,7 @@ Enable profiling with the **P** key to monitor performance bottlenecks and optim
 
 ## Accretion disk
 
-Rays accumulate emission and absorption through a translucent, flared atmosphere from the Kerr ISCO to 24 M. Gas orbits in a fixed positive direction: changing spin from +1 to 0 to −1 moves the inner edge from 1 to 6 to 9 M. The default near-edge-on view uses zero spin to show the lensed far side above and below the shadow.
+Rays accumulate emission and absorption through a translucent, flared atmosphere from the Kerr ISCO to 24 M. Gas orbits in a fixed positive direction: changing spin from +1 to 0 to −1 moves the inner edge from 1 to 6 to 9 M. The near-edge-on view starts at +1 to show the asymmetric Kerr shadow. Set spin to zero for a circular shadow and symmetric lensed arcs.
 
 The zero-torque Novikov–Thorne flux sets the radial temperature profile. Gravitational and orbital frequency shifts act on the observed temperature. A red-to-gold false-color scale makes the contrast visible. Procedural streaks orbit at the Kerr circular rate with an accelerated visual clock; they illustrate differential rotation, not a plasma simulation.
 
@@ -232,5 +225,4 @@ The zero-torque Novikov–Thorne flux sets the radial temperature profile. Gravi
 
 - **Milky Way background**: © 2009 [European Southern Observatory](http://www.eso.org/) (S. Brunier) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - **WebGPU Implementation**: Built with [wgpu-rs](https://github.com/gfx-rs/wgpu) graphics library
-- **AWS Amplify Build**: [aws-samples/aws-amplify-webassembly](https://github.com/aws-samples/aws-amplify-webassembly)
 - **Ray Tracing Optimizations**: Inspired by techniques from [RayTracing/gpu-tracing](https://github.com/RayTracing/gpu-tracing/tree/dev)

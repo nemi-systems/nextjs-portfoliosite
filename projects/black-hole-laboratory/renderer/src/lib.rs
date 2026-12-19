@@ -188,7 +188,6 @@ impl<'a> State<'a> {
         window: Arc<Window>,
         #[cfg(target_arch = "wasm32")] browser_backend: BrowserBackend,
     ) -> State<'a> {
-        let size = window.inner_size();
 
         #[cfg(target_arch = "wasm32")]
         let backends = browser_backend.wgpu_backends();
@@ -262,6 +261,9 @@ impl<'a> State<'a> {
                 panic!("Failed to request a wgpu device: {err}");
             });
 
+        // WebGPU setup can outlast the initial resize event, before State
+        // exists to receive it. Read the viewport after the last await.
+        let size = window.inner_size();
         #[cfg(target_arch = "wasm32")]
         log::info!("Got device, configuring surface. Window size: {}x{}", size.width, size.height);
 
@@ -387,7 +389,7 @@ impl<'a> State<'a> {
         });
 
         let debug_fov = camera.fovy;
-        let black_hole_uniform = BlackHoleUniform::new(1.0, 0.0, 250.0);
+        let black_hole_uniform = BlackHoleUniform::new(1.0, 1.0, 250.0);
 
         let black_hole_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("BlackHole Buffer"),
@@ -906,11 +908,6 @@ impl ApplicationHandler for App {
         let window = Arc::new(event_loop.create_window(window_attributes).unwrap());
         self.window = Some(window.clone());
 
-        #[cfg(target_arch = "wasm32")]
-        {
-            // For web, let the canvas size be controlled by CSS and JavaScript
-            // The canvas will automatically scale to viewport size
-        }
 
         cfg_if! {
             if #[cfg(target_arch = "wasm32")] {
@@ -1057,7 +1054,7 @@ pub fn run(graphics_backend: &str) -> Result<(), JsValue> {
         DEBUG_PARAMS = Some(std::sync::Arc::new(std::sync::Mutex::new(DebugParams {
             fov: 46.0,
             mass: 1.0,
-            spin: 0.0,
+            spin: 1.0,
             ray_steps: 250.0,
         })));
     }
