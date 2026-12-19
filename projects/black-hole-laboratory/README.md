@@ -1,14 +1,12 @@
 # Real-Time Black Hole Simulator
 
-A real-time black hole visualization built with Rust and wgpu. In browsers, it prefers WebGPU on modern hardware and falls back to WebGL 2 when WebGPU is unavailable. This application simulates the visual effects of black holes using a simplified gravitational model with basic frame-dragging approximation, featuring gravitational lensing effects and interactive controls.
+A real-time black hole visualization built with Rust and wgpu. In browsers, it prefers WebGPU on modern hardware and falls back to WebGL 2 when WebGPU is unavailable.
 
 ![Demo](assets/demo.jpg)
 
 ## Features
 
-- ✅ **Simplified Black Hole Physics** - Approximated gravitational effects with basic frame-dragging
-- ✅ **Real-Time Ray Tracing** - GPU-accelerated ray deflection through simplified gravitational model
-- ✅ **Frame-Dragging Approximation** - Basic tangential effects from spinning black holes
+- **Real-Time Ray Tracing** - GPU integration of Kerr light paths with signed frame dragging
 - ✅ **Gravitational Lensing** - Visual distortion of background starfield
 - ✅ **Interactive Debug Controls** - Real-time sliders for FOV, mass, spin, and ray steps
 - ✅ **Performance Profiling** - High-precision timing with DWARF debug symbols for flame graphs
@@ -64,6 +62,7 @@ npm run build
 ### Visual Toggles
 - **B** - Cycle background modes (starfield/procedural/none)
 - **G** - Toggle coordinate grid overlay
+- **I** - Toggle the accretion disk (off by default)
 - **F** - Toggle FPS counter
 - **P** - Toggle performance profiling overlay
 - **?** - Toggle help and debug menu
@@ -76,18 +75,10 @@ npm run build
 
 ## Physics Implementation
 
-### Simplified Black Hole Model
-The visualization currently implements a simplified gravitational model with:
-- **Basic Event Horizon**: Calculated using approximate Kerr horizon radius
-- **Frame-Dragging Approximation**: Simplified tangential acceleration based on spin
-- **Gravitational Deflection**: Basic radial acceleration toward black hole center
-- **Cartesian Coordinates**: Simple 3D space without relativistic coordinate systems
+### Kerr light paths
+The camera launches rays backward from a locally nonrotating observer. Distance is measured in black hole masses. Zero spin gives Schwarzschild lensing; reversing spin reverses frame dragging.
 
-### Ray Tracing Method
-- **Simplified Integration**: Basic Euler integration with adaptive step sizes in shader
-- **GPU Acceleration**: All calculations performed in fragment shader for performance
-- **Adaptive Step Size**: Smaller steps near the black hole, larger steps at distance
-- **Early Termination**: Rays stop when hitting event horizon or escaping to infinity
+The shader integrates inverse radius and sky orientation in Mino time using a fourth-order Runge–Kutta–Nyström method. Rays stop at the outer horizon (black) or inverse radius zero (the distant sky). **Ray Steps** sets both the integration budget and precision. At low settings, unresolved rays near the photon ring appear black. The camera cannot see the sky from inside the horizon.
 
 ### Rendering Pipeline
 - **Fragment Shader**: All physics calculations performed on GPU
@@ -106,7 +97,7 @@ black-hole-laboratory/
 │   │   ├── lib.rs      # Main renderer (WASM entry)
 │   │   ├── main.rs     # Native binary
 │   │   ├── camera.rs   # Camera system and controls
-│   │   └── shader.wgsl # GPU ray tracing with simplified physics
+│   │   └── shader.wgsl # GPU Kerr ray tracing
 │   └── milkyway.jpg    # Background starfield texture
 ├── www/                # Web frontend
 │   ├── index.html      # UI and debug controls
@@ -122,7 +113,6 @@ Contains sophisticated but currently unused physics implementations:
 - **AdaptiveRK45**: High-precision geodesic integration with error control
 - **ConservedQuantities**: Energy, angular momentum, and Carter constant calculations
 - **Kerr-Schild Coordinates**: Full metric implementation avoiding singularities
-- **Future Integration**: Ready for migration from simplified shader physics
 
 ### Renderer Crate
 - **Cross-Platform**: Native development + WebAssembly deployment
@@ -215,35 +205,22 @@ cargo fmt && cargo clippy
 
 Enable profiling with the **P** key to monitor performance bottlenecks and optimize rendering quality.
 
+## Accretion disk
+
+Rays accumulate emission and absorption through a translucent, flared atmosphere from the Kerr ISCO to 24 M. Gas orbits in a fixed positive direction: changing spin from +1 to 0 to −1 moves the inner edge from 1 to 6 to 9 M. The default near-edge-on view uses zero spin to show the lensed far side above and below the shadow.
+
+The zero-torque Novikov–Thorne flux sets the radial temperature profile. Gravitational and orbital frequency shifts act on the observed temperature. A red-to-gold false-color scale makes the contrast visible. Procedural streaks orbit at the Kerr circular rate with an accelerated visual clock; they illustrate differential rotation, not a plasma simulation.
+
 ## Future Roadmap
-
-The current implementation provides a solid foundation with simplified physics. The roadmap focuses on transitioning to the sophisticated physics implementations already present in the simulation crate:
-
-### Physically-Based Accretion Disk
-- **Shakura-Sunyaev Model**: Replace visual placeholder with physically-motivated accretion disk
-- **Novikov-Thorne Temperature Profile**: Calculate realistic disk temperature based on orbital dynamics
-- **ISCO-Dependent Structure**: Inner disk edge determined by spin-dependent Innermost Stable Circular Orbit
-- **Efficient Ray-Disk Intersection**: Optimized algorithms for real-time performance
 
 ### Advanced Relativistic Effects
 - **General Relativistic Magnetohydrodynamics (GRMHD)**: Model plasma and magnetic field dynamics
-- **Relativistic Optics**: Implement comprehensive light emission effects:
-  - **Gravitational Redshift**: Energy loss as photons escape gravitational well
-  - **Relativistic Doppler Effect**: Frequency shifts from orbital motion
-  - **Relativistic Beaming**: Directional focusing enhancing approaching-side brightness
-- **Blackbody Radiation**: Map temperature to realistic colors using Planck's law
 
 ### Jets and Magnetospheric Effects
 - **Blandford-Znajek Mechanism**: Model energy extraction from rotating black holes
 - **Relativistic Jets**: Simulate high-energy particle beams along spin axis
 - **Magnetic Field Visualization**: Show field lines and plasma dynamics
 - **Ergosphere Effects**: Visualize frame-dragging in the ergosphere region
-
-### Realistic Kerr Black Hole Physics
-- **Migrate to Simulation Crate**: Replace simplified shader physics with full Kerr metric implementation
-- **Adaptive RK45 Integration**: Utilize existing high-precision geodesic solver
-- **Kerr-Schild Coordinates**: Implement existing coordinate system for numerical stability
-- **Conserved Quantities**: Use energy, angular momentum, and Carter constant calculations
 
 ### Performance & Accuracy Improvements
 - **GPU-CPU Integration**: Optimize the transition from simulation crate physics to shader rendering

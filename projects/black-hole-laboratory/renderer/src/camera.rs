@@ -69,7 +69,7 @@ pub struct CameraUniform {
     pub camera_forward: [f32; 3],
     pub fovy: f32,
     pub camera_right: [f32; 3],
-    pub _padding3: f32,
+    pub elapsed_seconds: f32,
     pub camera_up: [f32; 3],
     pub _padding4: f32,
     pub show_stars: f32,  // bool as f32 (1.0 or 0.0)
@@ -79,7 +79,7 @@ pub struct CameraUniform {
     pub render_width: f32,
     pub render_height: f32,
     pub output_gamma: f32,
-    pub _padding5: f32,  // Maintain 16-byte alignment
+    pub show_disk: f32,
 }
 
 impl CameraUniform {
@@ -94,7 +94,7 @@ impl CameraUniform {
             camera_forward: [0.0, 0.0, -1.0],
             fovy: 80.0,
             camera_right: [1.0, 0.0, 0.0],
-            _padding3: 0.0,
+            elapsed_seconds: 0.0,
             camera_up: [0.0, 1.0, 0.0],
             _padding4: 0.0,
             show_stars: 1.0,
@@ -104,7 +104,7 @@ impl CameraUniform {
             render_width: 1920.0,
             render_height: 1080.0,
             output_gamma: 0.0,
-            _padding5: 0.0,
+            show_disk: 0.0,
         }
     }
 
@@ -161,6 +161,7 @@ pub struct CameraController {
     touch_look_start_pos: Option<Vector2<f64>>,
     pub show_stars: bool,
     pub show_grid: bool,
+    pub show_disk: bool,
     pub show_help: bool,
     pub show_fps: bool,
     pub show_profiling: bool,
@@ -209,6 +210,7 @@ impl CameraController {
             touch_look_start_pos: None,
             show_stars: true,
             show_grid: false,
+            show_disk: false,
             show_help: false,  // Start with help hidden (flash message shows instead)
             show_fps: false,   // Start with FPS counter hidden
             show_profiling: false, // Start with profiling hidden
@@ -447,6 +449,12 @@ impl CameraController {
                 // Toggle background (stars vs solid)
                 if state == ElementState::Pressed {
                     self.show_stars = !self.show_stars;
+                }
+                true
+            }
+            KeyCode::KeyI => {
+                if state == ElementState::Pressed {
+                    self.show_disk = !self.show_disk;
                 }
                 true
             }

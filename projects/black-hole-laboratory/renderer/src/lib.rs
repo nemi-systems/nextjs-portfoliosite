@@ -73,7 +73,7 @@ impl BrowserBackend {
     }
 }
 
-use wgpu::util::{DeviceExt, StagingBelt};
+use wgpu::util::DeviceExt;
 
 mod camera;
 use camera::{Camera, CameraController, CameraUniform};
@@ -86,26 +86,35 @@ use profiler::Profiler;
 struct BlackHoleUniform {
     /// Position of black hole in world space
     position: [f32; 3],
-    /// Padding after vec3 for WGSL alignment
-    _padding1: f32,
+    /// Equatorial disk inner radius in units of mass
+    isco: f32,
     /// Mass of black hole
     mass: f32,
     /// Spin parameter (dimensionless)
     spin: f32,
     /// Ray marching steps
     ray_steps: f32,
-    /// Precomputed Schwarzschild radius (2 * mass)
-    schwarzschild_radius: f32,
-    /// Precomputed effective horizon for Kerr black hole
-    effective_horizon: f32,
-    /// Precomputed effective horizon squared
-    effective_horizon_sq: f32,
-    /// Precomputed frame drag coefficient
-    frame_drag_coefficient: f32,
-    /// Precomputed escape distance squared
-    escape_distance_sq: f32,
-    /// Final padding to align struct to 64 bytes
-    _padding2: [f32; 4],
+    /// Outer Kerr horizon in units of mass
+    horizon: f32,
+}
+
+impl BlackHoleUniform {
+    fn new(mass: f32, spin: f32, ray_steps: f32) -> Self {
+        Self {
+            position: [0.0; 3],
+            isco: {
+                // Gas orbits in the positive azimuthal direction for either spin.
+                let z1 = 1.0 + (1.0 - spin * spin).cbrt()
+                    * ((1.0 + spin).cbrt() + (1.0 - spin).cbrt());
+                let z2 = (3.0 * spin * spin + z1 * z1).sqrt();
+                3.0 + z2 - spin.signum() * ((3.0 - z1) * (3.0 + z1 + 2.0 * z2)).sqrt()
+            },
+            mass,
+            spin,
+            ray_steps,
+            horizon: 1.0 + (1.0 - spin * spin).sqrt(),
+        }
+    }
 }
 
 #[repr(C)]
@@ -155,7 +164,6 @@ struct State<'a> {
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     camera_controller: CameraController,
-    black_hole: simulation::KerrBlackHole,
     last_help_state: bool,
     last_profiling_state: bool,
     black_hole_uniform: BlackHoleUniform,
@@ -166,9 +174,6 @@ struct State<'a> {
     background_mode: u32,
     // Debug parameters
     debug_fov: f32,
-    debug_mass: f32,
-    debug_spin: f32,
-    debug_ray_steps: f32,
     #[cfg(not(target_arch = "wasm32"))]
     last_render_time: std::time::Instant,
     #[cfg(target_arch = "wasm32")]
@@ -176,7 +181,6 @@ struct State<'a> {
     #[cfg(target_arch = "wasm32")]
     loading_screen_hidden: bool,
     profiler: Profiler,
-    staging_belt: StagingBelt,
 }
 
 impl<'a> State<'a> {
@@ -336,11 +340,11 @@ impl<'a> State<'a> {
         // Create camera with aspect ratio matching the actual window size
         // Start the camera at a good position to view the black hole
         let camera = Camera::new(
-            (0.0, 0.0, -40.0),  // Start far back for better testing perspective
+            (0.0, -2.8, -40.0),
             (0.0, 0.0, 0.0),   // Look towards the black hole at origin
             cgmath::Vector3::unit_y(),
             width as f32 / height as f32,  // Dynamic aspect ratio
-            80.0,
+            46.0,
             0.1,
             1000.0,  // Increase far plane for space exploration
         );
@@ -382,37 +386,8 @@ impl<'a> State<'a> {
             label: Some("camera_bind_group"),
         });
 
-        // Create default black hole for the simulation - SCHWARZSCHILD FOR TESTING
-        let black_hole = simulation::KerrBlackHole::new(1.0, 1.0); // Maximal spin for frame-dragging
-
-        // Initialize debug parameters
-        let debug_fov = 80.0;
-        let debug_mass = black_hole.mass;
-        let debug_spin = black_hole.spin;
-        let debug_ray_steps = 250.0;
-
-        // Create black hole uniform with precomputed constants
-        let schwarzschild_radius = 2.0 * debug_mass;
-        let a = debug_spin * debug_mass;
-        let effective_horizon = debug_mass + (debug_mass * debug_mass - a * a).max(0.0).sqrt();
-        let effective_horizon_sq = effective_horizon * effective_horizon;
-        let frame_drag_coefficient = (debug_spin * debug_spin) * schwarzschild_radius * schwarzschild_radius * 0.5;
-        let escape_distance = 200.0 * debug_mass;
-        let escape_distance_sq = escape_distance * escape_distance;
-        
-        let black_hole_uniform = BlackHoleUniform {
-            position: [0.0, 0.0, 0.0], // Centered at origin
-            _padding1: 0.0,
-            mass: debug_mass,
-            spin: debug_spin,
-            ray_steps: debug_ray_steps,
-            schwarzschild_radius,
-            effective_horizon,
-            effective_horizon_sq,
-            frame_drag_coefficient,
-            escape_distance_sq,
-            _padding2: [0.0; 4],
-        };
+        let debug_fov = camera.fovy;
+        let black_hole_uniform = BlackHoleUniform::new(1.0, 0.0, 250.0);
 
         let black_hole_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("BlackHole Buffer"),
@@ -567,16 +542,13 @@ impl<'a> State<'a> {
         });
 
         let mut camera_controller = CameraController::new(4.0);
-        camera_controller.set_initial_camera_state(camera.eye, 270.0, 0.0);
+        camera_controller.pitch = camera.eye.y.atan2(-camera.eye.z).to_degrees();
+        camera_controller.set_initial_camera_state(camera.eye, 270.0, camera_controller.pitch);
 
         #[cfg(target_arch = "wasm32")]
         log::info!("Render pipeline created");
 
         let profiler = Profiler::new(&device);
-
-        // Initialize staging belt for efficient buffer updates
-        // Chunk size should be larger than uniform buffer updates (typically 256-4096 bytes is good)
-        let staging_belt = StagingBelt::new(device.clone(), 1024);
 
         Self {
             window,
@@ -594,7 +566,6 @@ impl<'a> State<'a> {
             camera_buffer,
             camera_bind_group,
             camera_controller,
-            black_hole,
             last_help_state: false,  // Match camera_controller.show_help initial state
             last_profiling_state: false,  // Match camera_controller.show_profiling initial state
             black_hole_uniform,
@@ -605,9 +576,6 @@ impl<'a> State<'a> {
             background_mode, // 0: texture, 1: procedural, 2: none
             // Initialize debug parameters
             debug_fov,
-            debug_mass,
-            debug_spin,
-            debug_ray_steps,
             #[cfg(not(target_arch = "wasm32"))]
             last_render_time: std::time::Instant::now(),
             #[cfg(target_arch = "wasm32")]
@@ -615,7 +583,6 @@ impl<'a> State<'a> {
             #[cfg(target_arch = "wasm32")]
             loading_screen_hidden: false,
             profiler,
-            staging_belt,
         }
     }
 
@@ -692,21 +659,22 @@ impl<'a> State<'a> {
         self.profiler.begin_frame();
         
         self.profiler.begin_update();
+        let dt;
         cfg_if! {
             if #[cfg(target_arch = "wasm32")] {
                 // For WASM, use actual time measurements from performance.now()
                 let now = web_sys::window().unwrap().performance().unwrap().now();
                 let dt_ms = now - self.last_render_time;
-                let dt = std::time::Duration::from_secs_f64(dt_ms / 1000.0);
+                dt = std::time::Duration::from_secs_f64(dt_ms / 1000.0);
                 self.last_render_time = now;
-                self.camera_controller.update_camera(&mut self.camera, dt);
             } else {
                 let now = std::time::Instant::now();
-                let dt = now - self.last_render_time;
+                dt = now - self.last_render_time;
                 self.last_render_time = now;
-                self.camera_controller.update_camera(&mut self.camera, dt);
             }
         }
+        self.camera_uniform.elapsed_seconds += dt.as_secs_f32();
+        self.camera_controller.update_camera(&mut self.camera, dt);
         self.profiler.end_update();
 
         // Update camera uniform with toggle states and current resolution
@@ -720,6 +688,7 @@ impl<'a> State<'a> {
             self.config.height as f32
         );
         self.camera_uniform.background_mode = if self.background_mode == 1 { 1.0 } else { 0.0 };
+        self.camera_uniform.show_disk = self.camera_controller.show_disk as u8 as f32;
 
         // Update cursor visibility based on mouselook state
         // Hide cursor when mouselook is enabled OR when right mouse is pressed (trackpad mode)
@@ -733,9 +702,18 @@ impl<'a> State<'a> {
                 if let Some(params) = &DEBUG_PARAMS {
                     if let Ok(params) = params.lock() {
                         self.debug_fov = params.fov;
-                        self.debug_mass = params.mass;
-                        self.debug_spin = params.spin;
-                        self.debug_ray_steps = params.ray_steps;
+                        let current = &self.black_hole_uniform;
+                        if (current.mass, current.spin, current.ray_steps)
+                            != (params.mass, params.spin, params.ray_steps)
+                        {
+                            self.black_hole_uniform =
+                                BlackHoleUniform::new(params.mass, params.spin, params.ray_steps);
+                            self.queue.write_buffer(
+                                &self.black_hole_buffer,
+                                0,
+                                bytemuck::bytes_of(&self.black_hole_uniform),
+                            );
+                        }
                         
                         // Update camera FOV if it changed
                         if (self.camera.fovy - self.debug_fov).abs() > 0.001 {
@@ -745,26 +723,6 @@ impl<'a> State<'a> {
                 }
             }
         }
-
-        // Update black hole uniform with debug parameters and recompute constants
-        self.black_hole_uniform.mass = self.debug_mass;
-        self.black_hole_uniform.spin = self.debug_spin;
-        self.black_hole_uniform.ray_steps = self.debug_ray_steps;
-        
-        // Recompute precomputed constants when parameters change
-        let schwarzschild_radius = 2.0 * self.debug_mass;
-        let a = self.debug_spin * self.debug_mass;
-        let effective_horizon = self.debug_mass + (self.debug_mass * self.debug_mass - a * a).max(0.0).sqrt();
-        let effective_horizon_sq = effective_horizon * effective_horizon;
-        let frame_drag_coefficient = (self.debug_spin * self.debug_spin) * schwarzschild_radius * schwarzschild_radius * 0.5;
-        let escape_distance = 200.0 * self.debug_mass;
-        let escape_distance_sq = escape_distance * escape_distance;
-        
-        self.black_hole_uniform.schwarzschild_radius = schwarzschild_radius;
-        self.black_hole_uniform.effective_horizon = effective_horizon;
-        self.black_hole_uniform.effective_horizon_sq = effective_horizon_sq;
-        self.black_hole_uniform.frame_drag_coefficient = frame_drag_coefficient;
-        self.black_hole_uniform.escape_distance_sq = escape_distance_sq;
 
         // Update HTML help overlay for WASM
         #[cfg(target_arch = "wasm32")]
@@ -826,30 +784,11 @@ impl<'a> State<'a> {
                 label: Some("Render Encoder"),
             });
 
-        // Update uniform buffers using StagingBelt for better performance
-        {
-            let camera_uniform_array = [self.camera_uniform];
-            let camera_data = bytemuck::cast_slice(&camera_uniform_array);
-            let mut camera_view = self.staging_belt.write_buffer(
-                &mut encoder,
-                &self.camera_buffer,
-                0,
-                wgpu::BufferSize::new(camera_data.len() as u64).unwrap(),
-            );
-            camera_view.copy_from_slice(camera_data);
-        }
-
-        {
-            let black_hole_uniform_array = [self.black_hole_uniform];
-            let black_hole_data = bytemuck::cast_slice(&black_hole_uniform_array);
-            let mut black_hole_view = self.staging_belt.write_buffer(
-                &mut encoder,
-                &self.black_hole_buffer,
-                0,
-                wgpu::BufferSize::new(black_hole_data.len() as u64).unwrap(),
-            );
-            black_hole_view.copy_from_slice(black_hole_data);
-        }
+        self.queue.write_buffer(
+            &self.camera_buffer,
+            0,
+            bytemuck::bytes_of(&self.camera_uniform),
+        );
 
         // Begin GPU timing
         self.profiler.begin_gpu_timing(&mut encoder);
@@ -890,18 +829,12 @@ impl<'a> State<'a> {
         self.profiler.end_gpu_timing(&mut encoder);
         self.profiler.resolve_gpu_timing(&mut encoder);
         
-        // Finish staging belt before submitting commands
-        self.staging_belt.finish();
-        
         self.profiler.end_render_encode();
         
         self.queue.submit(std::iter::once(encoder.finish()));
         
         // Try to read GPU timing results from previous frames
         self.profiler.try_read_gpu_timing(&self.device, &self.queue);
-        
-        // Recall staging belt after submission to reuse buffers
-        self.staging_belt.recall();
         
         self.profiler.end_frame();
         
@@ -1122,9 +1055,9 @@ pub fn run(graphics_backend: &str) -> Result<(), JsValue> {
     // Initialize global debug parameters for WASM
     unsafe {
         DEBUG_PARAMS = Some(std::sync::Arc::new(std::sync::Mutex::new(DebugParams {
-            fov: 80.0,
+            fov: 46.0,
             mass: 1.0,
-            spin: 1.0,
+            spin: 0.0,
             ray_steps: 250.0,
         })));
     }
