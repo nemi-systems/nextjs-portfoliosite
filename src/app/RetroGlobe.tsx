@@ -41,10 +41,9 @@ export const RetroGlobe = () => {
   const [xRotationSpeed, setXRotationSpeed] = useState<SpeedLevel>(0)
   const [zRotationSpeed, setZRotationSpeed] = useState<SpeedLevel>(0)
   const [flashingButton, setFlashingButton] = useState<string | null>(null)
-  const [userRotationX, setUserRotationX] = useState(0)
-  const [userRotationY, setUserRotationY] = useState(0)
   const [isDragging, setIsDragging] = useState(false)
-  const [lastMousePos, setLastMousePos] = useState({ x: 0, y: 0 })
+  const invalidateRef = useRef<(() => void) | null>(null)
+  const lastMousePos = useRef({ x: 0, y: 0 })
 
   const globeWrapperRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -168,7 +167,8 @@ export const RetroGlobe = () => {
 
   const handlePointerStart = useCallback((clientX: number, clientY: number) => {
     setIsDragging(true)
-    setLastMousePos({ x: clientX, y: clientY })
+    lastMousePos.current.x = clientX
+    lastMousePos.current.y = clientY
   }, [])
 
   const handlePointerMove = useCallback((clientX: number, clientY: number) => {
@@ -176,14 +176,16 @@ export const RetroGlobe = () => {
       return
     }
 
-    const deltaX = clientX - lastMousePos.x
-    const deltaY = clientY - lastMousePos.y
+    const deltaX = clientX - lastMousePos.current.x
+    const deltaY = clientY - lastMousePos.current.y
     const sensitivity = 0.5
 
-    setUserRotationY((prev) => prev + deltaX * sensitivity)
-    setUserRotationX((prev) => prev + deltaY * sensitivity)
-    setLastMousePos({ x: clientX, y: clientY })
-  }, [lastMousePos])
+    userRotationRef.current.y += deltaX * sensitivity
+    userRotationRef.current.x += deltaY * sensitivity
+    invalidateRef.current?.()
+    lastMousePos.current.x = clientX
+    lastMousePos.current.y = clientY
+  }, [])
 
   const handlePointerEnd = useCallback(() => {
     setIsDragging(false)
@@ -194,21 +196,11 @@ export const RetroGlobe = () => {
     handlePointerStart(e.clientX, e.clientY)
   }, [handlePointerStart])
 
-  const handleMouseMove = useCallback((e: React.MouseEvent) => {
-    handlePointerMove(e.clientX, e.clientY)
-  }, [handlePointerMove])
-
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
     e.preventDefault()
     const touch = e.touches[0]
     handlePointerStart(touch.clientX, touch.clientY)
   }, [handlePointerStart])
-
-  const handleTouchMove = useCallback((e: React.TouchEvent) => {
-    e.preventDefault()
-    const touch = e.touches[0]
-    handlePointerMove(touch.clientX, touch.clientY)
-  }, [handlePointerMove])
 
   useEffect(() => {
     setMounted(true)
@@ -225,18 +217,14 @@ export const RetroGlobe = () => {
       bandSpeed,
       isFlashing: isGlobeFlashing
     }
+    invalidateRef.current?.()
   }, [lineWidth, lineDensity, xRotationSpeed, rotationSpeed, zRotationSpeed, wobbleSpeed, bandSpeed, isGlobeFlashing])
-
-  useEffect(() => {
-    userRotationRef.current = {
-      x: userRotationX,
-      y: userRotationY
-    }
-  }, [userRotationX, userRotationY])
 
   useEffect(() => {
     pausedRef.current = isPaused
     runtimeRef.current.paused = isPaused
+    lastTimestampRef.current = null
+    invalidateRef.current?.()
   }, [isPaused])
 
   useEffect(() => {
@@ -273,6 +261,7 @@ export const RetroGlobe = () => {
 
       renderSizeRef.current = { width, height, dpr }
       contextRef.current = canvas.getContext('2d', { alpha: true })
+      invalidateRef.current?.()
     }
 
     updateSize()
@@ -292,7 +281,18 @@ export const RetroGlobe = () => {
       return
     }
 
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    let visible = false
+    const requestFrame = () => {
+      if (visible && frameRef.current === null) {
+        frameRef.current = window.requestAnimationFrame(animate)
+      }
+    }
+
     const animate = (timestamp: number) => {
+      frameRef.current = null
       const prevTimestamp = lastTimestampRef.current ?? timestamp
       const deltaSeconds = Math.min((timestamp - prevTimestamp) / 1000, 0.05)
 
@@ -331,12 +331,26 @@ export const RetroGlobe = () => {
         })
       }
 
-      frameRef.current = window.requestAnimationFrame(animate)
+      if (!pausedRef.current) requestFrame()
     }
 
-    frameRef.current = window.requestAnimationFrame(animate)
+    invalidateRef.current = requestFrame
+    const observer = new IntersectionObserver((entries) => {
+      visible = entries[entries.length - 1].isIntersecting
+      if (visible) {
+        requestFrame()
+      } else {
+        lastTimestampRef.current = null
+        if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current)
+        frameRef.current = null
+      }
+    })
+    observer.observe(canvas)
 
     return () => {
+      visible = false
+      observer.disconnect()
+      invalidateRef.current = null
       if (frameRef.current !== null) {
         window.cancelAnimationFrame(frameRef.current)
         frameRef.current = null
@@ -409,9 +423,7 @@ export const RetroGlobe = () => {
         className="globe-wrapper rounded-full"
         ref={globeWrapperRef}
         onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
         onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
       >
         <div className={`globe-canvas-stage ${isPaused ? 'paused' : ''} ${isDragging ? 'dragging' : ''}`}>
           <canvas

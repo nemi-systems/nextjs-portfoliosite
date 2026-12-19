@@ -6,13 +6,8 @@ const BAND_SEGMENTS = 96
 const BAND_GATE_COUNT = 24
 const BASE_TILT_DEG = 15
 
-type Vec3 = {
-  x: number
-  y: number
+type ProjectedPoint = {
   z: number
-}
-
-type ProjectedPoint = Vec3 & {
   sx: number
   sy: number
 }
@@ -203,49 +198,34 @@ function getUnitCircle(segmentCount: number): UnitCircleSample[] {
   return samples
 }
 
-function rotateX(point: Vec3, angle: number): Vec3 {
-  const cos = Math.cos(angle)
-  const sin = Math.sin(angle)
-  return {
-    x: point.x,
-    y: point.y * cos - point.z * sin,
-    z: point.y * sin + point.z * cos
+// Curves are consumed synchronously before the next curve overwrites them.
+const gridPoints = createBuffer(GRID_SEGMENTS)
+const bandPoints = createBuffer(BAND_SEGMENTS)
+
+function createBuffer(segments: number): ProjectedPoint[] {
+  return Array.from({ length: segments + 1 }, () => ({ sx: 0, sy: 0, z: 0 }))
+}
+
+function createProjector(rx: number, ry: number, rz: number, distance: number, cx: number, cy: number) {
+  const cosX = Math.cos(rx), sinX = Math.sin(rx)
+  const cosY = Math.cos(ry), sinY = Math.sin(ry)
+  const cosZ = Math.cos(rz), sinZ = Math.sin(rz)
+
+  return (out: ProjectedPoint, x: number, y: number, z: number) => {
+    // Preserve the X → Z → Y rotation order and perspective.
+    const y1 = y * cosX - z * sinX
+    const z1 = y * sinX + z * cosX
+    const x2 = x * cosZ - y1 * sinZ
+    const y2 = x * sinZ + y1 * cosZ
+    const x3 = x2 * cosY + z1 * sinY
+    out.z = -x2 * sinY + z1 * cosY
+    const scale = distance / Math.max(0.25, distance - out.z)
+    out.sx = cx + x3 * scale
+    out.sy = cy + y2 * scale
   }
 }
 
-function rotateY(point: Vec3, angle: number): Vec3 {
-  const cos = Math.cos(angle)
-  const sin = Math.sin(angle)
-  return {
-    x: point.x * cos + point.z * sin,
-    y: point.y,
-    z: -point.x * sin + point.z * cos
-  }
-}
-
-function rotateZ(point: Vec3, angle: number): Vec3 {
-  const cos = Math.cos(angle)
-  const sin = Math.sin(angle)
-  return {
-    x: point.x * cos - point.y * sin,
-    y: point.x * sin + point.y * cos,
-    z: point.z
-  }
-}
-
-function rotatePoint(point: Vec3, rotationX: number, rotationY: number, rotationZ: number): Vec3 {
-  return rotateY(rotateZ(rotateX(point, rotationX), rotationZ), rotationY)
-}
-
-function projectPoint(point: Vec3, cameraDistance: number, centerX: number, centerY: number): { x: number; y: number } {
-  const denominator = Math.max(0.25, cameraDistance - point.z)
-  const perspective = cameraDistance / denominator
-
-  return {
-    x: centerX + point.x * perspective,
-    y: centerY + point.y * perspective
-  }
-}
+type Project = ReturnType<typeof createProjector>
 
 function depthAlpha(z: number, radius: number): number {
   const normalized = clamp((z / radius + 1) * 0.5, 0, 1)
@@ -270,31 +250,12 @@ function drawShellContour(
   ctx.stroke()
 }
 
-function createCurvePoints(
-  segmentCount: number,
-  getPoint: (sample: UnitCircleSample) => Vec3,
-  rotationX: number,
-  rotationY: number,
-  rotationZ: number,
-  cameraDistance: number,
-  centerX: number,
-  centerY: number
-): ProjectedPoint[] {
-  const samples = getUnitCircle(segmentCount)
-
-  return samples.map((sample) => {
-    const localPoint = getPoint(sample)
-    const rotated = rotatePoint(localPoint, rotationX, rotationY, rotationZ)
-    const projected = projectPoint(rotated, cameraDistance, centerX, centerY)
-
-    return {
-      x: rotated.x,
-      y: rotated.y,
-      z: rotated.z,
-      sx: projected.x,
-      sy: projected.y
-    }
-  })
+function projectLatitude(points: ProjectedPoint[], project: Project, radius: number, y: number) {
+  const samples = getUnitCircle(points.length - 1)
+  for (let i = 0; i < samples.length; i++) {
+    const sample = samples[i]
+    project(points[i], radius * sample.cos, y, radius * sample.sin)
+  }
 }
 
 function drawSegmentedCurve(
@@ -334,12 +295,7 @@ function drawShellGrid(
   ctx: CanvasRenderingContext2D,
   shell: GlobeShellConfig,
   radius: number,
-  rotationX: number,
-  rotationY: number,
-  rotationZ: number,
-  cameraDistance: number,
-  centerX: number,
-  centerY: number,
+  project: Project,
   gridWidth: number,
   densityScale: number,
   palette: RenderPalette
@@ -353,46 +309,24 @@ function drawShellGrid(
     const ringRadius = radius * Math.cos(latitude)
     const ringY = radius * Math.sin(latitude)
 
-    const curve = createCurvePoints(
-      GRID_SEGMENTS,
-      (sample) => ({
-        x: ringRadius * sample.cos,
-        y: ringY,
-        z: ringRadius * sample.sin
-      }),
-      rotationX,
-      rotationY,
-      rotationZ,
-      cameraDistance,
-      centerX,
-      centerY
-    )
+    projectLatitude(gridPoints, project, ringRadius, ringY)
 
-    drawSegmentedCurve(ctx, curve, radius, palette.grid, gridWidth, shell.alpha)
+    drawSegmentedCurve(ctx, gridPoints, radius, palette.grid, gridWidth, shell.alpha)
   }
 
   for (let lonIndex = 0; lonIndex < longitudeCount; lonIndex += 1) {
     const longitude = (lonIndex / longitudeCount) * TAU
 
-    const curve = createCurvePoints(
-      GRID_SEGMENTS,
-      (sample) => {
-        const horizontal = radius * sample.cos
-        return {
-          x: horizontal * Math.cos(longitude),
-          y: radius * sample.sin,
-          z: horizontal * Math.sin(longitude)
-        }
-      },
-      rotationX,
-      rotationY,
-      rotationZ,
-      cameraDistance,
-      centerX,
-      centerY
-    )
+    const cos = Math.cos(longitude)
+    const sin = Math.sin(longitude)
+    const samples = getUnitCircle(GRID_SEGMENTS)
+    for (let i = 0; i < samples.length; i++) {
+      const sample = samples[i]
+      const horizontal = radius * sample.cos
+      project(gridPoints[i], horizontal * cos, radius * sample.sin, horizontal * sin)
+    }
 
-    drawSegmentedCurve(ctx, curve, radius, palette.grid, gridWidth, shell.alpha)
+    drawSegmentedCurve(ctx, gridPoints, radius, palette.grid, gridWidth, shell.alpha)
   }
 }
 
@@ -400,12 +334,7 @@ function drawLightBands(
   ctx: CanvasRenderingContext2D,
   shell: GlobeShellConfig,
   radius: number,
-  rotationX: number,
-  rotationY: number,
-  rotationZ: number,
-  cameraDistance: number,
-  centerX: number,
-  centerY: number,
+  project: Project,
   bandCoreWidth: number,
   bandGlowWidth: number,
   bandPhase: number,
@@ -428,25 +357,12 @@ function drawLightBands(
       return gateIndex % 2 === 0 ? 1 : 0
     }
 
-    const curve = createCurvePoints(
-      BAND_SEGMENTS,
-      (sample) => ({
-        x: ringRadius * sample.cos,
-        y: ringY,
-        z: ringRadius * sample.sin
-      }),
-      rotationX,
-      rotationY,
-      rotationZ,
-      cameraDistance,
-      centerX,
-      centerY
-    )
+    projectLatitude(bandPoints, project, ringRadius, ringY)
 
     // Keep a persistent track so the gated pulses read as rotating segments.
     drawSegmentedCurve(
       ctx,
-      curve,
+      bandPoints,
       radius,
       palette.bandGlow,
       Math.max(0.8, bandGlowWidth * 0.68),
@@ -455,7 +371,7 @@ function drawLightBands(
 
     drawSegmentedCurve(
       ctx,
-      curve,
+      bandPoints,
       radius,
       palette.bandCore,
       Math.max(0.6, bandCoreWidth * 0.62),
@@ -464,7 +380,7 @@ function drawLightBands(
 
     drawSegmentedCurve(
       ctx,
-      curve,
+      bandPoints,
       radius,
       palette.bandGlow,
       bandGlowWidth,
@@ -474,7 +390,7 @@ function drawLightBands(
 
     drawSegmentedCurve(
       ctx,
-      curve,
+      bandPoints,
       radius,
       palette.bandCore,
       bandCoreWidth,
@@ -552,6 +468,7 @@ export function renderRetroGlobeFrame(ctx: CanvasRenderingContext2D, input: Glob
   const rotationX = degToRad(BASE_TILT_DEG + userRotationXDeg) + runtime.rotX + wobbleX
   const rotationY = degToRad(userRotationYDeg) + runtime.rotY
   const rotationZ = runtime.rotZ + wobbleZ
+  const project = createProjector(rotationX, rotationY, rotationZ, cameraDistance, centerX, centerY)
 
   const palette = controls.isFlashing ? RED_PALETTE : getAccentPalette(accentRgb ?? DEFAULT_AMBER_RGB, mode)
   const densityScale = 0.75 + Math.max(0, controls.lineDensity) * 0.25
@@ -586,12 +503,7 @@ export function renderRetroGlobeFrame(ctx: CanvasRenderingContext2D, input: Glob
       ctx,
       shell,
       shellRadius,
-      rotationX,
-      rotationY,
-      rotationZ,
-      cameraDistance,
-      centerX,
-      centerY,
+      project,
       shellGridWidth,
       densityScale,
       palette
@@ -602,12 +514,7 @@ export function renderRetroGlobeFrame(ctx: CanvasRenderingContext2D, input: Glob
         ctx,
         shell,
         shellRadius,
-        rotationX,
-        rotationY,
-        rotationZ,
-        cameraDistance,
-        centerX,
-        centerY,
+        project,
         shellBandCoreWidth,
         shellBandGlowWidth,
         runtime.bandPhase,
